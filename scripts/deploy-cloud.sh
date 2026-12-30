@@ -82,7 +82,10 @@ if git rev-parse --verify origin/main >/dev/null 2>&1; then
     git commit -q -m "DSE Pro standalone cloud build"
   fi
 fi
-git push -q -u origin main
+if ! git push -q -u origin main; then
+  echo "  git-over-HTTP blocked; pushing via GitHub REST API"
+  GH_REPO="$REPO_FULL" python3 /tmp/opencode/gh_api_push.py
+fi
 git remote set-url origin "https://github.com/${REPO_FULL}.git"
 echo "  pushed main"
 
