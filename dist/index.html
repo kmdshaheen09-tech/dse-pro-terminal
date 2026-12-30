@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="bn">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#070d18" />
+    <meta name="description" content="DSE Pro Terminal — real-time Dhaka Stock Exchange analytics, charts, screeners, Best Month and alerts." />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/icon-192.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="DSE Pro" />
+    <meta name="format-detection" content="telephone=no" />
+    <title>DSE Pro Terminal & Market Analytics</title>
+    <script>
+      // Hard reset: open /?reset=1 to drop a stale service worker + shell cache.
+      // Helps when an installed PWA shows a blank/old screen after a rebuild.
+      (function () {
+        var params = new URLSearchParams(location.search);
+        if (!params.has('reset')) return;
+        params.delete('reset');
+        var qs = params.toString();
+        var go = function () {
+          var base = location.pathname + (qs ? '?' + qs : '');
+          var sep = base.indexOf('?') >= 0 ? '&' : '?';
+          location.replace(base + sep + 'fixed=' + Date.now());
+        };
+        var clearCaches = function () {
+          return 'caches' in window ? caches.keys() : Promise.resolve([]);
+        };
+        if ('serviceWorker' in navigator) {
+          navigator.serviceWorker.getRegistrations()
+            .then(function (regs) { return Promise.all(regs.map(function (r) { return r.unregister(); })); })
+            .then(clearCaches)
+            .then(function (keys) { return Promise.all(keys.map(function (k) { return caches.delete(k); })); })
+            .then(function () { setTimeout(go, 150); })
+            .catch(go);
+        } else {
+          clearCaches().then(function (keys) { return Promise.all(keys.map(function (k) { return caches.delete(k); })); }).then(go).catch(go);
+        }
+      })();
+    </script>
+    <script type="module" crossorigin src="/assets/index-DuEsTUQm.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-hm52UkQx.css">
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>

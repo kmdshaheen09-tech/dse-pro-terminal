@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Rebuild dist/ and push to GitHub so Render auto-deploys the latest app.
+# Run with GH_TOKEN in the environment (or from deploy-cloud.sh).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export PATH="/usr/local/lib/nodejs/current/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+: "${GH_TOKEN:?GH_TOKEN is required}"
+npm run build
+git add -A
+if git diff --cached --quiet; then
+  echo "No cloud changes to push"
+  exit 0
+fi
+git -c user.name="DSE Pro Deploy" -c user.email="deploy@dse-pro.local" \
+  commit -q -m "DSE Pro update $(date -u '+%F %H:%M UTC')"
+git push -q origin main
+echo "Pushed — Render will auto-deploy in ~2 minutes"

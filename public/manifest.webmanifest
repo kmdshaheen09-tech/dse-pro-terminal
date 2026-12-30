@@ -1,0 +1,27 @@
+{
+  "id": "/",
+  "name": "DSE Pro Terminal & Market Analytics",
+  "short_name": "DSE Pro",
+  "description": "রিয়েল-টাইম DSE দাম, চার্ট, স্ক্রিনার, Best Month ও অ্যালার্ট — অ্যাপের মতো ব্যবহার করুন।",
+  "lang": "bn",
+  "dir": "ltr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone", "minimal-ui"],
+  "orientation": "any",
+  "background_color": "#070d18",
+  "theme_color": "#070d18",
+  "categories": ["finance", "business", "utilities"],
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "HALT + UPTREND / HIGH MOVE", "short_name": "HALT", "description": "হাল্ট/আপট্রেন্ড ও হাই মুভমেন্ট স্ক্রিনার", "url": "/?sheet=screeners", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] },
+    { "name": "DSEX চার্ট", "short_name": "DSEX", "description": "বাস্তব ইনডেক্স চার্ট", "url": "/?sheet=overview", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] },
+    { "name": "চার্ট ও বিশ্লেষণ", "short_name": "চার্ট", "description": "ক্যান্ডেল, ফোরকাস্ট ও ট্রেড সেটআপ", "url": "/?sheet=analysis", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] },
+    { "name": "ইনডিকেটর ওয়েস্ট", "short_name": "ওয়েস্ট", "description": "BUY টপ ২০ শেয়ার ও ওয়েস্ট", "url": "/?sheet=indicator-weights", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] }
+  ]
+}

@@ -1,0 +1,12 @@
+node_modules/
+*.tsbuildinfo
+.env
+.env.*
+server/store.json
+server/global-cache.json
+server/snapshot-cache.json
+server/data/intraday/
+server/data/*.bak-*
+logs/
+.DS_Store
+npm-debug.log*
