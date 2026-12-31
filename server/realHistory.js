@@ -12,11 +12,14 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.join(__dirname, 'data');
 const DAILY_FILE = path.join(DATA_DIR, 'real-daily.json');
+/** Compressed real daily baseline committed to the repo for ephemeral cloud hosts. */
+const DAILY_SEED_FILE = path.join(DATA_DIR, 'real-daily.seed.json.gz');
 const INTRADAY_FILE = path.join(DATA_DIR, 'real-intraday.json');
 /**
  * Live bars are stored one file per trading day. A single 30-day file would be
@@ -64,7 +67,8 @@ function ensureDataDir() {
 
 function readJson(file) {
   try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
+    const raw = fs.readFileSync(file);
+    return JSON.parse(file.endsWith('.gz') ? zlib.gunzipSync(raw).toString('utf8') : raw.toString('utf8'));
   } catch {
     return null;
   }
@@ -237,6 +241,20 @@ export function loadRealHistory() {
   if (loaded) return realHistoryStatus();
   ensureDataDir();
   dailyStore = loadStore(DAILY_FILE, 'daily');
+  // Ephemeral cloud hosts lose server/data on restart; load the committed
+  // real DSE baseline so accuracy is ready immediately without a 350-request
+  // network backfill. Live-store bars always take precedence over the seed.
+  if (dailyStats.bars < 80000 && fs.existsSync(DAILY_SEED_FILE)) {
+    const seed = loadStore(DAILY_SEED_FILE, 'daily');
+    for (const [symbol, inner] of seed) {
+      const dst = dailyStore.get(symbol) || new Map();
+      for (const [time, bar] of inner) if (!dst.has(time)) dst.set(time, bar);
+      dailyStore.set(symbol, dst);
+    }
+    recomputeStats(dailyStore, 'daily');
+    dailyDirty = true;
+    console.log(`[real-history] loaded seed: ${dailyStats.bars} real daily bars (${dailyStats.from} → ${dailyStats.to})`);
+  }
   const intraday = loadIntradayStore();
   intradayStore = intraday.map;
   loaded = true;
@@ -553,6 +571,21 @@ export function importDailyRecords(records, opts = {}) {
     from: dailyStats.from,
     to: dailyStats.to,
   };
+}
+
+/** Upsert a large backfill in chunks with a single full store write (low heap). */
+export function importDailyRecordsBatched(records, chunkSize = 8000) {
+  let imported = 0;
+  let skipped = 0;
+  for (let i = 0; i < records.length; i += chunkSize) {
+    const r = upsertDaily(records.slice(i, i + chunkSize));
+    imported += r.imported || 0;
+    skipped += r.skipped || 0;
+  }
+  recomputeStats(dailyStore, 'daily');
+  dailyVersion++;
+  saveDaily();
+  return { imported, skipped, ...dailyStats };
 }
 
 export function importDailyCsv(text, opts = {}) {
