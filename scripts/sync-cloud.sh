@@ -17,5 +17,8 @@ if git diff --cached --quiet; then
 fi
 git -c user.name="DSE Pro Deploy" -c user.email="deploy@dse-pro.local" \
   commit -q -m "DSE Pro update $(date -u '+%F %H:%M UTC')"
+ORIGIN_URL=$(git remote get-url origin)
+git remote set-url origin "https://x-access-token:${GH_TOKEN}@${ORIGIN_URL#https://}"
 git push -q origin main
+git remote set-url origin "$ORIGIN_URL"
 echo "Pushed — Render will auto-deploy in ~2 minutes"
