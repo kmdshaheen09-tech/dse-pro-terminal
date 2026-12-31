@@ -21,4 +21,13 @@ ORIGIN_URL=$(git remote get-url origin)
 git remote set-url origin "https://x-access-token:${GH_TOKEN}@${ORIGIN_URL#https://}"
 git push -q origin main
 git remote set-url origin "$ORIGIN_URL"
-echo "Pushed — Render will auto-deploy in ~2 minutes"
+echo "Pushed — triggering Render deploy"
+RENDER_KEY="${RENDER_API_KEY:-}"
+if [ -z "$RENDER_KEY" ] && [ -s /tmp/opencode/render-token.txt ]; then
+  RENDER_KEY=$(cat /tmp/opencode/render-token.txt)
+fi
+if [ -n "$RENDER_KEY" ]; then
+  curl -fsS -X POST --max-time 25 -H "Authorization: Bearer ${RENDER_KEY}" \
+    "https://api.render.com/v1/services/srv-dcqtf7h42hec73cr2650/deploys" >/dev/null && \
+    echo "Render deploy triggered"
+fi
