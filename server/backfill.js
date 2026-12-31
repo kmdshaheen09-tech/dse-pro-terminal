@@ -4,12 +4,12 @@
  * The old CSV inbox only covered a few recent months, which kept the
  * walk-forward accuracy gate (80+ real daily bars) closed for ~24 trading
  * days. DSE's official JSON archive exposes ~2 years of finalized daily
- * OHLCV per symbol, so we backfill it once at boot (and incrementally on
- * later restarts). Only real, non-provisional sessions are stored.
+ * OHLCV per symbol, so we backfill it once (and incrementally on later
+ * restarts). Only real, non-provisional sessions are stored.
  */
 
 import { fetchDseDayEndArchive } from './dse.js';
-import { importDailyRecords, realHistoryStatus } from './realHistory.js';
+import { importDailyRecordsBatched, realHistoryStatus } from './realHistory.js';
 
 const DAY_MS = 86400000;
 const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
@@ -60,14 +60,14 @@ let inFlight = null;
 
 /**
  * Fetch finalized daily OHLCV for `symbols` and upsert into the real store.
- * Idempotent, bounded concurrency, never overwrites with modelled data.
+ * Idempotent, bounded concurrency, low heap (one store write per 24k rows).
  */
 export async function backfillOfficialDaily({
   symbols = [],
   from = defaultBackfillFrom(),
   to = isoDay(Date.now()),
   concurrency = 8,
-  batchSize = 6000,
+  batchSize = 24000,
   onProgress,
 } = {}) {
   if (inFlight) return inFlight;
@@ -75,25 +75,34 @@ export async function backfillOfficialDaily({
   if (!list.length) return { ok: true, symbols: 0, fetched: 0, imported: 0, failed: 0, status: realHistoryStatus() };
 
   const run = (async () => {
-    const records = [];
+    let fetched = 0;
+    let imported = 0;
     let failed = 0;
+    let pending = [];
+    const flush = () => {
+      if (!pending.length) return;
+      const r = importDailyRecordsBatched(pending);
+      imported += r.imported || 0;
+      pending = [];
+    };
+    console.log(`[backfill] starting official DSE day-end ${from} → ${to} for ${list.length} symbols`);
     for (let i = 0; i < list.length; i += concurrency) {
       const parts = await Promise.all(list.slice(i, i + concurrency).map((s) => fetchSymbolArchive(s, from, to)));
       for (const p of parts) {
         if (p === null) failed++;
-        else if (p.length) records.push(...p);
+        else if (p.length) {
+          fetched += p.length;
+          pending.push(...p);
+        }
       }
-      onProgress?.({ done: Math.min(i + concurrency, list.length), total: list.length, records: records.length });
+      if (pending.length >= batchSize) flush();
+      onProgress?.({ done: Math.min(i + concurrency, list.length), total: list.length, fetched, imported });
     }
-    let imported = 0;
-    for (let i = 0; i < records.length; i += batchSize) {
-      const r = importDailyRecords(records.slice(i, i + batchSize));
-      imported += r.imported || 0;
-    }
+    flush();
     console.log(
-      `[backfill] official DSE day-end ${from} → ${to}: ${list.length} symbols, ${records.length} rows (${imported} upserted, ${failed} fetch failures)`,
+      `[backfill] official DSE day-end ${from} → ${to}: ${list.length} symbols, ${fetched} rows (${imported} upserted, ${failed} fetch failures)`,
     );
-    return { ok: true, from, to, symbols: list.length, fetched: records.length, imported, failed, status: realHistoryStatus() };
+    return { ok: true, from, to, symbols: list.length, fetched, imported, failed, status: realHistoryStatus() };
   })().finally(() => {
     inFlight = null;
   });
@@ -102,21 +111,25 @@ export async function backfillOfficialDaily({
 }
 
 /**
- * Boot-time sync: full backfill when the real store is empty/short (e.g. a
- * fresh cloud instance), otherwise a small incremental top-up of recent days.
+ * Boot-time sync: skip when the committed seed / local store already holds a
+ * full, recent real daily series; otherwise backfill the missing range.
  */
 export async function autoBackfillRealDaily(symbols = []) {
   if (process.env.DSE_BACKFILL === '0') return null;
   const from = defaultBackfillFrom();
+  const today = isoDay(Date.now());
   const st = realHistoryStatus().daily;
   const active = symbols.length;
-  const needFull =
-    !st.from ||
-    st.from > from ||
-    st.symbols < active * 0.8 ||
-    st.bars < active * 200 ||
-    !st.to ||
-    st.to < isoDay(Date.now() - 20 * DAY_MS);
-  const rangeFrom = needFull ? from : isoDay(Date.now() - 12 * DAY_MS);
-  return backfillOfficialDaily({ symbols, from: rangeFrom, concurrency: needFull ? 8 : 6 });
+  const hasFullSeries =
+    !!st.from &&
+    st.from <= from &&
+    st.bars >= Math.max(80000, active * 200) &&
+    !!st.to &&
+    st.to >= isoDay(Date.now() - 3 * DAY_MS);
+  if (hasFullSeries) return null;
+
+  const recentOnly = !!st.to && st.to >= isoDay(Date.now() - 20 * DAY_MS);
+  const rangeFrom = recentOnly ? isoDay(Date.now() - 20 * DAY_MS) : from;
+  console.log(`[backfill] boot sync ${rangeFrom} → ${today} (stored: ${st.bars} bars, ${st.from} → ${st.to})`);
+  return backfillOfficialDaily({ symbols, from: rangeFrom, to: today, concurrency: rangeFrom === from ? 8 : 6 });
 }
