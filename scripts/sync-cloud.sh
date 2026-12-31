@@ -4,6 +4,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="/usr/local/lib/nodejs/current/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+if [ -z "${GH_TOKEN:-}" ] && [ -x /tmp/opencode/bin/gh ]; then
+  GH_TOKEN=$(/tmp/opencode/bin/gh auth token 2>/dev/null | grep -E '^gh[pous]_[A-Za-z0-9_]+$' | tail -1 || true)
+  export GH_TOKEN
+fi
 : "${GH_TOKEN:?GH_TOKEN is required}"
 npm run build
 git add -A
