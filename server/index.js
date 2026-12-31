@@ -36,6 +36,7 @@ import {
   invalidateHistoryCaches,
   historyMeta,
 } from './data.js';
+import { autoBackfillRealDaily, backfillOfficialDaily, defaultBackfillFrom } from './backfill.js';
 import { momentumScreens } from './momentum.js';
 import { aiAnswer, buildGroundedPacket } from './ai.js';
 import {
@@ -180,6 +181,36 @@ app.post('/api/history/import', (req, res) => {
     res.json({ ok: true, ...result, source: sourceInfo(), status: realHistoryStatus() });
   } catch (e) {
     res.status(400).json({ ok: false, error: e.message });
+  }
+});
+
+/**
+ * Backfill real daily OHLCV from the official DSE day-end archive.
+ *   {}                       — full 2-year backfill for all live symbols
+ *   { incremental: true }    — boot-style full or recent top-up
+ *   { symbols: ["GP"], from: "2025-01-01", to: "2026-12-31" }
+ * Optional DSE_BACKFILL_TOKEN guards this endpoint if configured.
+ */
+app.post('/api/history/backfill', async (req, res) => {
+  const guard = (process.env.DSE_BACKFILL_TOKEN || '').trim();
+  if (guard && String(req.body?.token ?? req.headers['x-backfill-token'] ?? '') !== guard) {
+    return res.status(401).json({ ok: false, error: 'Backfill token required.' });
+  }
+  try {
+    const liveSymbols = allQuotes().map((q) => q.symbol);
+    const body = req.body ?? {};
+    const symbols = Array.isArray(body.symbols) && body.symbols.length ? body.symbols : liveSymbols;
+    const result = body.incremental
+      ? await autoBackfillRealDaily(symbols)
+      : await backfillOfficialDaily({
+          symbols,
+          from: body.from || defaultBackfillFrom(),
+          to: body.to || new Date().toISOString().slice(0, 10),
+        });
+    invalidateHistoryCaches();
+    res.json({ ok: true, ...result, source: sourceInfo() });
+  } catch (e) {
+    res.status(500).json({ ok: false, error: e.message });
   }
 });
 
@@ -843,6 +874,13 @@ const server = app.listen(PORT, '0.0.0.0', async () => {
   await refreshUpstream();
   await refreshGlobal();
   void refreshNews();
+  // Restore ~2 years of finalized real DSE daily OHLCV on a fresh instance so
+  // walk-forward accuracy never has to wait 24 trading days for 80 real bars.
+  setTimeout(() => {
+    void autoBackfillRealDaily(allQuotes().map((q) => q.symbol))
+      .then((r) => { if (r) invalidateHistoryCaches(); })
+      .catch((e) => console.warn('[backfill] boot sync failed:', e.message));
+  }, 1200).unref();
   // Prewarm the 6th-sheet cache in the background so the first user request
   // does not have to wait ~20s for 300+ symbols of forecast/setup computation.
   setTimeout(() => {
