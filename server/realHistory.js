@@ -27,6 +27,8 @@ const INTRADAY_FILE = path.join(DATA_DIR, 'real-intraday.json');
  */
 const INTRADAY_DIR = path.join(DATA_DIR, 'intraday');
 
+const DAY_MS = 86400000;
+const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 /** Keep the intraday store small enough to persist quickly. */
 const INTRADAY_RETENTION_DAYS = 30;
 /** Persist the recorder this often even when the session is running. */
@@ -122,9 +124,10 @@ function recomputeStats(store, kind) {
   }
 }
 
-function loadStore(file, kind) {
+function loadStore(file, kind, opts = {}) {
   const raw = readJson(file);
   const map = new Map();
+  const minDaily = typeof opts.minDaily === 'string' ? opts.minDaily : null;
   if (raw?.symbols && typeof raw.symbols === 'object') {
     for (const [symbol, list] of Object.entries(raw.symbols)) {
       if (!Array.isArray(list) || !list.length) continue;
@@ -134,6 +137,7 @@ function loadStore(file, kind) {
         if (kind === 'daily') {
           const time = normDate(c.time ?? c.date);
           if (!time) continue;
+          if (minDaily && time < minDaily) continue;
           const bar = {
             time,
             open: fix2(Number(c.open)),
@@ -244,16 +248,22 @@ export function loadRealHistory() {
   // Ephemeral cloud hosts lose server/data on restart; load the committed
   // real DSE baseline so accuracy is ready immediately without a 350-request
   // network backfill. Live-store bars always take precedence over the seed.
+  // On tight-memory hosts (Render Free 512MB) keep only recent real bars so the
+  // accuracy gate (80+ bars) stays ready without OOM restart loops.
+  const seedMinDaily = (process.env.DSE_SEED_MIN_DAYS || (process.env.RENDER ? '220' : '')).trim();
+  const minDaily = /^\d{4}-\d{2}-\d{2}$/.test(seedMinDaily)
+    ? seedMinDaily
+    : (seedMinDaily && Number(seedMinDaily) > 0 ? isoDay(Date.now() - Number(seedMinDaily) * DAY_MS) : null);
   if (dailyStats.bars < 80000 && fs.existsSync(DAILY_SEED_FILE)) {
-    const seed = loadStore(DAILY_SEED_FILE, 'daily');
+    const seed = loadStore(DAILY_SEED_FILE, 'daily', { minDaily });
     for (const [symbol, inner] of seed) {
       const dst = dailyStore.get(symbol) || new Map();
       for (const [time, bar] of inner) if (!dst.has(time)) dst.set(time, bar);
       dailyStore.set(symbol, dst);
     }
     recomputeStats(dailyStore, 'daily');
-    dailyDirty = true;
-    console.log(`[real-history] loaded seed: ${dailyStats.bars} real daily bars (${dailyStats.from} → ${dailyStats.to})`);
+    // Do not flush the seed to disk: it's already the committed baseline.
+    console.log(`[real-history] loaded seed: ${dailyStats.bars} real daily bars (${dailyStats.from} → ${dailyStats.to})${minDaily ? ` min=${minDaily}` : ''}`);
   }
   const intraday = loadIntradayStore();
   intradayStore = intraday.map;
