@@ -8,7 +8,7 @@ cd "$APP_DIR"
 export PATH="/usr/local/lib/nodejs/current/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
 # Prefer CLI device-login sessions (one-tap Authorize); env vars still work too.
 if [ -z "${GH_TOKEN:-}" ] && [ -x /tmp/opencode/bin/gh ]; then
-  GH_TOKEN=$(/tmp/opencode/bin/gh auth token 2>/dev/null || true)
+  GH_TOKEN=$(/tmp/opencode/bin/gh auth token 2>/dev/null | grep -E '^gh[pous]_[A-Za-z0-9_]+$' | tail -1 || true)
   export GH_TOKEN
 fi
 if [ -z "${RENDER_API_KEY:-}" ] && [ -f "$HOME/.render/cli.yaml" ]; then
