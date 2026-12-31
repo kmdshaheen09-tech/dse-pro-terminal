@@ -215,6 +215,21 @@ export async function fetchGlobalIndices() {
   return list.length ? list : null;
 }
 
+/**
+ * Official DSE day-end OHLCV archive (2-year rolling window).
+ * Returns { rows, total, page, pageSize } or null on upstream failure.
+ * Each row: { date, tradingCode, ltp, high, low, openp, closep, ycp, trade, value, volume }
+ */
+export async function fetchDseDayEndArchive({ from, to, inst, page = 1 } = {}) {
+  if (!from || !to) return null;
+  const params = new URLSearchParams({ from: String(from).slice(0, 10), to: String(to).slice(0, 10), page: String(page) });
+  if (inst) params.set('inst', String(inst).trim().toUpperCase());
+  const url = `${DSE_BASE}/api/live/data-archive/day-end?${params}`;
+  const raw = await getJson(url, 18000);
+  if (!raw || !Array.isArray(raw.rows)) return null;
+  return raw;
+}
+
 /** Resolve a single company name on demand (snapshot contains codes only). */
 export async function fetchCompanyName(symbol) {
   const data = await getJson(`${DSE_BASE}/api/live/companies/quotes?q=${encodeURIComponent(symbol)}`, 8000);
