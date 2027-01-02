@@ -2911,91 +2911,265 @@ function trendmom(bars: Candle[]): EngineResult {
   };
 }
 
-/* ------------------------------------------------ 11. Adaptive RSI Supertrend */
+/* ------------------------------------------------ 11. Adaptive RSI Supertrend [MarkitTick] (lKGFmFUB) */
+/** Pine `ta.rma`: Wilder smoothing, seeded by the SMA of the first `len` non-na values. */
+function pineRma(values: (number | null)[], len: number): (number | null)[] {
+  const L = Math.max(1, Math.floor(len));
+  const out: (number | null)[] = Array(values.length).fill(null);
+  let sum = 0, count = 0, prev: number | null = null;
+  for (let i = 0; i < values.length; i++) {
+    const v = clean(values[i]);
+    if (v == null) continue;
+    if (prev == null) {
+      sum += v;
+      count++;
+      if (count === L) { prev = sum / L; out[i] = prev; }
+    } else {
+      prev = (prev * (L - 1) + v) / L;
+      out[i] = prev;
+    }
+  }
+  return out;
+}
+
+/** Pine `ta.highest` / `ta.lowest` with optional `shift` bars (e.g. src[1]). */
+function pineExtreme(values: (number | null)[], len: number, mode: 'max' | 'min', shift = 0): (number | null)[] {
+  const L = Math.max(1, Math.floor(len));
+  const out: (number | null)[] = Array(values.length).fill(null);
+  for (let i = shift; i < values.length; i++) {
+    const from = i - L + 1;
+    if (from < 0) continue;
+    let ext = mode === 'max' ? -Infinity : Infinity;
+    let ok = true;
+    for (let j = from; j <= i; j++) {
+      const v = clean(values[j]);
+      if (v == null) { ok = false; break; }
+      ext = mode === 'max' ? Math.max(ext, v) : Math.min(ext, v);
+    }
+    if (ok) out[i] = ext;
+  }
+  return out;
+}
+
+/** Pine `ta.sma` that skips leading na. */
+function pineSmaSkip(values: (number | null)[], len: number): (number | null)[] {
+  const L = Math.max(1, Math.floor(len));
+  const out: (number | null)[] = Array(values.length).fill(null);
+  const buf: number[] = [];
+  for (let i = 0; i < values.length; i++) {
+    const v = clean(values[i]);
+    if (v == null) continue;
+    buf.push(v);
+    if (buf.length > L) buf.shift();
+    if (buf.length === L) out[i] = buf.reduce((a, b) => a + b, 0) / L;
+  }
+  return out;
+}
+
+/** Faithful port of the script's default configuration:
+ *  ARSI(14) + RMA signal(14) + ARSI-bound Supertrend(ATR 14 × 2.0) + Merged Line,
+ *  angle(14), squeeze(5°), regime EMA(50) and dynamic S/R(50).
+ */
 function adaptiveRsi(bars: Candle[]): EngineResult {
+  const n = bars.length;
+  if (n < 20) return empty('ARSI ক্যালকুলেশনের জন্য কমপক্ষে ২০টি বার প্রয়োজন।');
   const closes = bars.map((x) => x.close);
-  const c = closes.at(-1) ?? 0;
-  const raw = rsi(closes, 14).map((v) => v ?? 50);
-  // Kalman-style DSP smoothing on the RSI itself (approximates the script's filter options).
-  let a = raw[0] ?? 50, b = 0, p00 = 1, p01 = 0, p11 = 1;
-  const filtered: number[] = [];
-  for (let i = 0; i < raw.length; i++) {
-    a += b;
-    p00 += 2 * p01 + p11 + 0.01;
-    p01 += p11;
-    const rr = Math.max(1e-6, 0.02 * raw[i]);
-    const k0 = p00 / (p00 + rr), k1 = p01 / (p00 + rr);
-    const resid = raw[i] - a;
-    a += k0 * resid;
-    b += k1 * resid;
-    p00 = (1 - k0) * p00;
-    p01 = (1 - k0) * p01;
-    p11 = Math.max(1e-9, p11 - k1 * p01);
-    filtered.push(a);
-  }
-  // Oscillator-bound Supertrend: bands come from the variance of the ARSI, not price.
-  const sd = filtered.map((_, i) => {
-    const w = filtered.slice(Math.max(0, i - 9), i + 1);
-    const m = w.reduce((x, y) => x + y, 0) / w.length;
-    return Math.sqrt(w.reduce((x, y) => x + (y - m) ** 2, 0) / w.length);
+  const highs = bars.map((x) => x.high);
+  const lows = bars.map((x) => x.low);
+  const volumes = bars.map((x) => x.volume);
+  const c = closes[n - 1];
+
+  // f_arsi(len): range-adjusted directional index, rma(diff)/rma(|diff|) * 50 + 50.
+  const len = 14, signalLen = 14, atrPeriod = 14, factor = 2.0;
+  const u = pineExtreme(closes, len, 'max');
+  const l = pineExtreme(closes, len, 'min');
+  const uPrev = [null, ...u.slice(0, -1)];
+  const lPrev = [null, ...l.slice(0, -1)];
+  const diff: (number | null)[] = closes.map((cl, i) => {
+    if (i < 1 || u[i] == null || l[i] == null || uPrev[i] == null || lPrev[i] == null) return null;
+    const r = u[i]! - l[i]!;
+    return u[i]! > uPrev[i]! ? r : l[i]! < lPrev[i]! ? -r : cl - closes[i - 1];
   });
-  let dir = 1, trail = (filtered[0] ?? 50) - 3 * (sd[0] ?? 1);
-  const stLine: number[] = [];
-  for (let i = 0; i < filtered.length; i++) {
-    const up = trail + 3 * (sd[i] ?? 1), dn = trail - 3 * (sd[i] ?? 1);
-    if (filtered[i] > up) { dir = 1; trail = dn; }
-    else if (filtered[i] < dn) { dir = -1; trail = up; }
-    else trail = dir > 0 ? Math.max(trail, dn) : Math.min(trail, up);
-    stLine.push(trail);
+  const num = pineRma(diff, len);
+  const den = pineRma(diff.map((v) => (v == null ? null : Math.abs(v))), len);
+  const arsi: (number | null)[] = num.map((nv, i) => {
+    const dv = den[i];
+    if (dv == null || nv == null) return null;
+    return dv === 0 ? 50 : nv / dv * 50 + 50;
+  });
+
+  // f_signalFilter: default "RMA" mode.
+  const signal = pineRma(arsi, signalLen);
+  const rsiAngle: (number | null)[] = arsi.map((v, i) => {
+    const back = arsi[i - len];
+    return v == null || back == null ? null : Math.atan((v - back) / len) * 180 / Math.PI;
+  });
+  const signalAngle = pineSmaSkip(rsiAngle, len);
+
+  // Supertrend drawn on the ARSI oscillator (ARSIs own ATR, not price ATR).
+  const arsiAtr = pineRma(
+    arsi.map((v, i) => (v == null || arsi[i - 1] == null ? null : Math.abs(v - arsi[i - 1]!))),
+    atrPeriod,
+  );
+  const stUpper = arsi.map((v, i) => (v == null || arsiAtr[i] == null ? null : v + factor * arsiAtr[i]!));
+  const stLower = arsi.map((v, i) => (v == null || arsiAtr[i] == null ? null : v - factor * arsiAtr[i]!));
+  const stLine: (number | null)[] = [];
+  const trendUp: (boolean | null)[] = [];
+  let prevST: number | null = null;
+  let prevUp = true;
+  for (let i = 0; i < n; i++) {
+    const a = arsi[i], up = stUpper[i], dn = stLower[i];
+    if (a == null || up == null || dn == null) { stLine.push(null); trendUp.push(null); continue; }
+    let upTrend: boolean;
+    let level: number;
+    if (prevST == null) { upTrend = true; level = up; }
+    else {
+      upTrend = a > prevST ? true : a < prevST ? false : prevUp;
+      level = upTrend ? Math.max(dn, prevST) : Math.min(up, prevST);
+    }
+    prevST = level;
+    prevUp = upTrend;
+    stLine.push(level);
+    trendUp.push(upTrend);
   }
-  const merged = filtered.map((v, i) => (v + stLine[i]) / 2);
-  const arsi = filtered.at(-1) ?? 50, mg = merged.at(-1) ?? 50;
-  const prevArsi = filtered.at(-2) ?? arsi, prevMg = merged.at(-2) ?? mg;
-  const crossUp = arsi > mg && prevArsi <= prevMg;
-  const crossDown = arsi < mg && prevArsi >= prevMg;
-  const bull = crossUp || (arsi > mg && dir > 0);
-  const e200 = last(ema(closes, 200)) ?? c;
-  const angle = Math.atan2((filtered.at(-1) ?? 50) - (filtered.at(-5) ?? 50), 4) * 180 / Math.PI;
-  const squeeze = (sd.at(-1) ?? 1) < 2;
-  const regime = Math.round(Math.max(0, Math.min(100,
-    arsi * 0.4 + (dir > 0 ? 25 : 5) + Math.min(20, Math.abs(angle) * 1.2) + (c > e200 ? 10 : 0),
-  )));
-  const vol = bars.slice(-20).reduce((x, y) => x + y.volume, 0) / Math.max(1, bars.slice(-40, -20).reduce((x, y) => x + y.volume, 0));
-  const atrV = last(atr(bars, 14)) ?? Math.abs(c) * 0.015;
-  const risk = 1.5 * atrV;
-  const sl = bull ? c - risk : c + risk;
-  const tps = [1, 2, 3].map((x) => (bull ? c + x * risk : c - x * risk));
+  const merged: (number | null)[] = arsi.map((_, i) =>
+    signal[i] == null ? null : stLine[i] == null ? signal[i] : (signal[i]! + stLine[i]!) / 2,
+  );
+
+  // Script colours mapped to the price candles (candleColors).
+  const colUpStrong = '#00E5FF', colUpWeak = '#006064', colDnStrong = '#FF1744', colDnWeak = '#880E4F', colNeutral = '#505A6E';
+  const arsiColor: (string | null)[] = arsi.map((a, i) => {
+    const ang = rsiAngle[i], sang = signalAngle[i], mg = merged[i];
+    if (a == null || ang == null || sang == null || mg == null) return null;
+    let base = colNeutral;
+    if (ang > sang) base = ang < 0 ? colUpWeak : colUpStrong;
+    else if (ang < sang) base = ang > 0 ? colDnWeak : colDnStrong;
+    const green = base === colUpStrong || base === colUpWeak;
+    const red = base === colDnStrong || base === colDnWeak;
+    if (green && a < mg) return colNeutral;
+    if (red && a > mg) return colNeutral;
+    return base;
+  });
+  const arsiGradient: (string | null)[] = arsi.map((v) =>
+    v == null ? null : v <= 20 ? colDnStrong : v >= 80 ? colUpStrong : (v > 50 ? '#00B8D4' : '#FF5252'),
+  );
+  const histColors: (string | null)[] = arsi.map((a, i) =>
+    a == null || merged[i] == null ? null : a >= merged[i]! ? 'rgba(0,229,255,0.45)' : 'rgba(255,23,68,0.45)',
+  );
+
+  // Crossover signals — Pine evaluates ta.crossover(arsi[1], final_merged[1]).
+  const volMa = pineSmaSkip(volumes, 20);
+  const volConfirmed = volumes[n - 1] >= (volMa[n - 1] ?? 0);
+  const bullCross: boolean[] = Array(n).fill(false);
+  const bearCross: boolean[] = Array(n).fill(false);
+  for (let i = 2; i < n; i++) {
+    const a1 = arsi[i - 1], m1 = merged[i - 1], a2 = arsi[i - 2], m2 = merged[i - 2];
+    if (a1 == null || m1 == null || a2 == null || m2 == null) continue;
+    if (a1 > m1 && a2 <= m2) bullCross[i] = true;
+    if (a1 < m1 && a2 >= m2) bearCross[i] = true;
+  }
+  const lastBull = bullCross[n - 1], lastBear = bearCross[n - 1];
+  const lastCrossBar = (() => {
+    for (let i = n - 1; i >= 0; i--) if (bullCross[i] || bearCross[i]) return { i, bull: bullCross[i] };
+    return null;
+  })();
+  const barsSinceCross = lastCrossBar ? n - 1 - lastCrossBar.i : null;
+  const obCross = (arsi[n - 2] ?? 0) > 80 && (arsi[n - 3] ?? 0) <= 80;
+  const osCross = (arsi[n - 2] ?? 0) < 20 && (arsi[n - 3] ?? 0) >= 20;
+
+  // Squeeze mode: |angle| <= 5° while ARSI is in the 40–60 neutral band.
+  const sqzThresh = 5.0;
+  const isSqueeze: boolean[] = arsi.map((a, i) => {
+    const ang = rsiAngle[i];
+    return a != null && ang != null && Math.abs(ang) <= sqzThresh && a >= 40 && a <= 60;
+  });
+  const squeeze = isSqueeze[n - 1];
+  const squeezeBreak = isSqueeze[n - 2] && !squeeze;
+  const stFlipBull = trendUp[n - 1] === true && trendUp[n - 2] === false;
+  const stFlipBear = trendUp[n - 1] === false && trendUp[n - 2] === true;
+
+  // Momentum acceleration & Regime Score (4 × 25 = 0–100).
+  const angle = rsiAngle[n - 1] ?? 0;
+  const momAccel = angle - (rsiAngle[n - 4] ?? angle);
+  const regimeEma = pineRma(closes, 50);
+  const regimeArsiS = clampNum(((arsi[n - 1] ?? 50) - 20) / 60 * 25, 0, 25);
+  const regimeAngleS = clampNum(angle / 90 * 25 + 12.5, 0, 25);
+  const regimeStS = trendUp[n - 1] ? 25 : 0;
+  const regimeEmaS = c > (regimeEma[n - 1] ?? c) ? 25 : 0;
+  const regime = Math.round(regimeArsiS + regimeAngleS + regimeStS + regimeEmaS);
+
+  // Dynamic S/R zones (50-bar high/low ± 0.25 × ATR) + ATR-based trade projection.
+  const srHigh = pineExtreme(highs, 50, 'max')[n - 1] ?? Math.max(...highs.slice(-50));
+  const srLow = pineExtreme(lows, 50, 'min')[n - 1] ?? Math.min(...lows.slice(-50));
+  const marketAtr = last(atr(bars, 14)) ?? Math.abs(c) * 0.015;
+  const srPad = marketAtr * 0.25;
+  const bull = (arsi[n - 1] ?? 50) >= (merged[n - 1] ?? 50) && trendUp[n - 1] !== false;
+  const entry = c;
+  // S/R-zone stop with a 3×ATR risk cap so a distant 50-bar extreme cannot
+  // produce an unusable stop on trending stocks.
+  const sl = bull
+    ? Math.max(Math.min(srLow - srPad, c - 0.5 * marketAtr), c - 3 * marketAtr)
+    : Math.min(Math.max(srHigh + srPad, c + 0.5 * marketAtr), c + 3 * marketAtr);
+  const risk = Math.max(Math.abs(entry - sl), marketAtr * 0.5, c * 0.002);
+  const tps = [1, 2, 3].map((r) => (bull ? entry + r * risk : entry - r * risk));
+
+  const angleClass = angle > -5 && angle < 5 ? 'Sideways'
+    : angle >= 70 ? 'Extreme Uptrend' : angle >= 45 ? 'Strong Uptrend' : angle >= 20 ? 'Healthy Uptrend' : angle >= 5 ? 'Weak Uptrend'
+    : angle <= -70 ? 'Extreme Downtrend' : angle <= -45 ? 'Strong Downtrend' : angle <= -20 ? 'Healthy Downtrend' : angle <= -5 ? 'Weak Downtrend'
+    : 'Undefined';
+  const verdict = lastBull ? 'BULL CROSS' : lastBear ? 'BEAR CROSS'
+    : squeeze ? 'SQUEEZE — WAIT'
+    : squeezeBreak ? (bull ? 'SQUEEZE BREAK ↑' : 'SQUEEZE BREAK ↓')
+    : angleClass.toUpperCase();
+  const verdictTone: 'up' | 'down' | 'neutral' = lastBull || squeezeBreak && bull || (bull && !squeeze)
+    ? 'up' : lastBear || squeezeBreak && !bull || (!bull && !squeeze) ? 'down' : 'neutral';
+
+  const volRatio = (volumes[n - 1]) / Math.max(1e-9, volMa[n - 1] ?? volumes[n - 1]);
+  const barsConst = (v: number): (number | null)[] => Array(n).fill(v);
   return {
     series: [
-      { name: 'ARSI', values: filtered, color: '#22d3ee', pane: 'osc' },
-      { name: 'Merged line', values: merged, color: '#c084fc', pane: 'osc' },
-      { name: 'ST upper', values: stLine.map((v, i) => v + 3 * (sd[i] ?? 1)), color: 'rgba(234,57,67,.35)', pane: 'osc', width: 1 },
-      { name: 'ST lower', values: stLine.map((v, i) => v - 3 * (sd[i] ?? 1)), color: 'rgba(22,199,132,.35)', pane: 'osc', width: 1 },
-      { name: 'Entry', values: bars.map(() => c), color: '#94a3b8', pane: 'price', width: 1 },
-      { name: 'SL', values: bars.map(() => sl), color: '#ea3943', pane: 'price', width: 1 },
-      ...tps.map((v, i) => ({ name: `TP${i + 1}`, values: bars.map(() => v), color: '#16c784', pane: 'price' as const, width: 1 as const })),
+      {
+        name: 'Adaptive RSI', values: arsi, color: '#00E5FF', pane: 'osc', width: 2, colors: arsiGradient,
+        guides: [
+          { value: 80, color: 'rgba(255,64,129,.55)', style: 'dashed' },
+          { value: 50, color: 'rgba(92,107,192,.55)', style: 'dashed' },
+          { value: 20, color: 'rgba(0,188,212,.55)', style: 'dashed' },
+        ],
+      },
+      { name: 'Merged Line', values: merged, color: '#E040FB', pane: 'osc', width: 2 },
+      { name: 'Signal (RMA)', values: signal, color: '#9CA3AF', pane: 'osc', width: 1, style: 'dotted' },
+      { name: 'ARSI Supertrend', values: stLine, color: '#FFD600', pane: 'osc', width: 1, style: 'dashed' },
+      { name: 'ARSI/Merged Histogram', values: arsi.map((a, i) => (a == null || merged[i] == null ? null : a - merged[i]!)), color: '#00E5FF', pane: 'osc', kind: 'hist', scale: 'hist', colors: histColors },
+      { name: 'Dynamic Resistance', values: barsConst(srHigh + srPad), color: 'rgba(255,23,68,.55)', pane: 'price', width: 1, style: 'dashed' },
+      { name: 'Dynamic Support', values: barsConst(srLow - srPad), color: 'rgba(0,229,255,.55)', pane: 'price', width: 1, style: 'dashed' },
+      { name: 'Entry', values: barsConst(entry), color: '#94A3B8', pane: 'price', width: 1 },
+      { name: 'SL', values: barsConst(sl), color: '#ea3943', pane: 'price', width: 1 },
+      ...tps.map((v, i) => ({ name: `TP${i + 1}`, values: barsConst(v), color: '#16c784', pane: 'price' as const, width: 1 as const })),
     ],
-    markers: crossUp || crossDown ? [{ time: bars.at(-1)!.time, position: bull ? 'belowBar' : 'aboveBar', color: bull ? '#22d3ee' : '#ea3943', shape: bull ? 'arrowUp' : 'arrowDown', text: bull ? 'BULL' : 'BEAR' }] : [],
-    verdict: bull ? 'BULL CROSS' : bearishFallback(dir),
-    verdictTone: bull ? 'up' : 'down',
+    candleColors: arsiColor,
+    markers: lastBull || lastBear ? [{ time: bars[n - 1].time, position: lastBull ? 'belowBar' : 'aboveBar', color: lastBull ? '#00E5FF' : '#FF1744', shape: lastBull ? 'arrowUp' : 'arrowDown', text: lastBull ? 'BULL' : 'BEAR' }] : [],
+    verdict,
+    verdictTone,
     badge: `${regime}/100`,
     rows: [
-      { label: 'ARSI level', value: f(arsi, 1), tone: arsi > 70 ? 'down' : arsi < 30 ? 'up' : 'neutral' },
-      { label: 'Merged line', value: f(mg, 1) },
-      { label: 'Cross', value: crossUp ? 'BULL' : crossDown ? 'BEAR' : 'None', tone: crossUp ? 'up' : crossDown ? 'down' : 'neutral' },
-      { label: 'Angle', value: `${f(angle, 1)}°`, tone: angle > 0 ? 'up' : 'down' },
+      { label: 'ARSI (14)', value: f(arsi[n - 1], 1), tone: (arsi[n - 1] ?? 50) > 70 ? 'down' : (arsi[n - 1] ?? 50) < 30 ? 'up' : 'neutral' },
+      { label: 'Signal RMA / Merged', value: `${f(signal[n - 1], 1)} / ${f(merged[n - 1], 1)}` },
+      { label: 'ARSI Supertrend', value: trendUp[n - 1] ? 'BULLISH' : 'BEARISH', tone: trendUp[n - 1] ? 'up' : 'down' },
+      { label: 'Angle / Class', value: `${f(angle, 1)}° · ${angleClass}`, tone: angle > 0 ? 'up' : angle < 0 ? 'down' : 'neutral' },
+      { label: 'Momentum accel', value: `${f(momAccel, 1)}°`, tone: tone(momAccel) },
       { label: 'Regime score', value: `${regime}/100`, tone: regime > 70 ? 'up' : regime < 40 ? 'down' : 'neutral' },
-      { label: 'Squeeze', value: squeeze ? 'ACTIVE — নতুন এন্ট্রি এড়িয়ে চলুন' : 'No', tone: squeeze ? 'down' : 'neutral' },
-      { label: 'HTF (EMA200)', value: c > e200 ? 'BULLISH' : 'BEARISH', tone: c > e200 ? 'up' : 'down' },
-      { label: 'Volume filter', value: `${f(vol, 2)}×`, tone: vol >= 1.5 ? 'up' : 'neutral' },
-      { label: 'Entry', value: f(c) },
+      { label: 'Squeeze', value: squeeze ? 'ACTIVE — নতুন এন্ট্রি এড়িয়ে চলুন' : squeezeBreak ? 'BREAKOUT' : 'No', tone: squeeze ? 'down' : squeezeBreak ? 'up' : 'neutral' },
+      { label: 'Last cross', value: lastCrossBar ? `${lastCrossBar.bull ? 'BULL' : 'BEAR'} (${barsSinceCross} বার আগে)` : 'None' },
+      { label: 'OB / OS / ST flip', value: `${obCross ? 'OB' : '—'} / ${osCross ? 'OS' : '—'} / ${stFlipBull ? 'BULL' : stFlipBear ? 'BEAR' : '—'}` },
+      { label: 'Volume (20×MA)', value: `${f(volRatio, 2)}×${volConfirmed ? ' ✓' : ''}`, tone: volConfirmed ? 'up' : 'neutral' },
+      { label: 'Dynamic S/R (50)', value: `${f(srLow - srPad)} / ${f(srHigh + srPad)}` },
+      { label: 'Entry', value: f(entry) },
       { label: 'SL', value: f(sl) },
       { label: 'TP1 / 2 / 3', value: tps.map((v) => f(v)).join(' · ') },
     ],
-    note: 'ARSI + oscillator-bound Supertrend + Merged Line + Kalman/DSP smoothing + 0–100 regime score-এর সমতুল্য মডেল। Entry/SL/TP1-TP3 ATR-ভিত্তিক। LLAMA filter, HTF UI ও audio alerts বাদ দেওয়া হয়েছে।',
+    note: 'MarkitTick-এর Adaptive RSI Supertrend [lKGFmFUB]-এর ডিফল্ট Pine v6 সেটিংয়ের সরাসরি পোর্ট: f_arsi(14), RMA signal(14), ARSI-ভিত্তিক Supertrend(ATR 14×2.0), Merged Line, angle(14), squeeze(5°), 4-ফ্যাক্টর Regime Score, Dynamic S/R(50) ও ক্যান্ডেল কালার। Entry/SL/TP S/R জোন + ATR-ভিত্তিক প্রজেকশন (সর্বোচ্চ ৩×ATR ঝুঁকি ক্যাপ); Kalman/LLAMA, HTF ও অডিও অ্যালার্ট বাদ।',
   };
 }
-const bearishFallback = (dir: number) => (dir < 0 ? 'BEAR CROSS' : 'NEUTRAL');
 
 /* ------------------------------------------- 12. RSI Pattern Matcher (HxZmYT4c) */
 function rsiPattern(bars: Candle[]): EngineResult {
