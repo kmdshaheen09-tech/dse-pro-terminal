@@ -1,0 +1,1 @@
+flex h-full items-center justify-center text-[9px] text-slate-600

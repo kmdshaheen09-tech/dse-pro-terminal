@@ -1,8 +1,12 @@
 import { computeExtraIndicator } from './indicatorEngineExtras';
+import { computeHtfMacdPanels, type HtfMacdOptions, type HtfPanelData, type HtfPanelInfo } from './indicatorHtfMacd';
 import { atr, bollinger, ema, macd, rsi, sma, strengthScore, supertrend } from '../../shared/indicators';
 import type { Candle } from '../types';
 
-export type IndicatorId = 'macd5' | 'spectra' | 'confluence' | 'zeroloop4in1' | 'primewave' | 'kalman' | 'earlyswing' | 'zigzag' | 'alphax' | 'trendmom' | 'adaptiveRsi' | 'rsiPattern' | "obsidian" | "volpower" | "volflow" | "vesper" | "smc200" | "reactivetrail" | "psar200macd" | "adaptiveSTai" | "gann" | "volprofile" | "pressurewave" | "trendangle" | "markettmatrix" | "nextcandle" | "fourier" | "scottgo" | "aroonflow" | "mtfverdict" | "alphaxsniper" | "liquiditysweep" | "aroonfresh" | "rsipro" | "trendduration" | "viprasol" | "ichimokulunqfx" | "pricevolbreakout" | "adaptivemtffusion" | "matestbarssince" | 'sequencesnap';
+export { DEFAULT_HTF_MACD_OPTIONS, tvHistColor } from './indicatorHtfMacd';
+export type { HtfMacdOptions, HtfPanelData, HtfPanelInfo } from './indicatorHtfMacd';
+
+export type IndicatorId = 'macd5' | 'spectra' | 'confluence' | 'zeroloop4in1' | 'primewave' | 'kalman' | 'earlyswing' | 'zigzag' | 'alphax' | 'trendmom' | 'adaptiveRsi' | 'rsiPattern' | "obsidian" | "volpower" | "volflow" | "vesper" | "smc200" | "reactivetrail" | "psar200macd" | "adaptiveSTai" | "gann" | "volprofile" | "pressurewave" | "trendangle" | "markettmatrix" | "nextcandle" | "fourier" | "scottgo" | "aroonflow" | "mtfverdict" | "mtfConfluenceGauge" | "alphaxsniper" | "liquiditysweep" | "aroonfresh" | "rsipro" | "trendduration" | "viprasol" | "ichimokulunqfx" | "pricevolbreakout" | "adaptivemtffusion" | "matestbarssince" | 'sequencesnap' | 'macdHtfPanels';
 
 export interface IndicatorMeta {
   id: IndicatorId;
@@ -43,6 +47,7 @@ export const INDICATORS: IndicatorMeta[] = [
   { id: "scottgo", name: "SCOTTGO Advanced MACD", short: "SCOTTGO MACD", hint: "MACD + হিস্টোগ্রাম মোমেন্টাম + জিরো-লাইন ফিল্টার", source: "rZvADvIb" },
   { id: "aroonflow", name: "Aroon Money Flow Confluence [MarkitTick]", short: "Aroon Money Flow", hint: "Aroon trend + MFI ভলিউম কনফ্লুয়েন্স", source: "ZfJ2hD57" },
   { id: "mtfverdict", name: "Multi-Timeframe Trend Dashboard Verdict with Track Record", short: "MTF Trend Verdict", hint: "মাল্টি-টাইমফ্রেম ট্রেন্ড ভার্ডিক্ট + ট্র্যাক রেকর্ড", source: "mdMhYucY" },
+  { id: "mtfConfluenceGauge", name: "MTF Confluence Gauge [JOAT]", short: "MTF Confluence", hint: "HEMA ট্রেন্ড + squeeze + volume RSI + delta + Pearson R কনফ্লুয়েন্স স্কোর", source: "QTvCQFyx" },
   { id: "alphaxsniper", name: "[ A L P H A X ] Sniper - Tiered Entry TP SL Levels", short: "AlphaX Sniper", hint: "Tiered entry + TP/SL + ট্রেন্ড স্নাইপার লেভেল", source: "gAw6SBoo" },
   { id: "liquiditysweep", name: "Liquidity Sweeps + BOS + Order Blocks [Thomas]", short: "Liquidity Sweep BOS", hint: "Liquidity sweep + BOS + order block জোন", source: "Bbft6oVM" },
   { id: "aroonfresh", name: "Aroon Trend Freshness [AGPro Series]", short: "Aroon Freshness", hint: "Aroon recency + freshness score + lifecycle state", source: "P110B3Q6" },
@@ -54,6 +59,7 @@ export const INDICATORS: IndicatorMeta[] = [
   { id: "adaptivemtffusion", name: "Adaptive MTF Trend Fusion [AlgoPro]", short: "Adaptive MTF Fusion", hint: "৩-MTF THMA(100)+VWAP(100) ফিউশন · ATR বাফার · রিবন · Flip/Retest", source: "rehtVqWA" },
   { id: "matestbarssince", name: "MA test bars since [TradeStation]", short: "MA Bars Since", hint: "কত বার ধরে দাম MA স্পর্শ/ক্রস করেনি · SMA/EMA/HMA/WMA/VWMA", source: "SgGMKJRi" },
   { id: 'sequencesnap', name: 'Sequence Snap | RSI-Confirmed Reversal Scalper', short: 'Sequence Snap', hint: 'রিভার্সাল ক্যান্ডেল + ৫-ক্যান্ডেল রান + RSI ফিল্টার · fixed SL/1.5R TP', source: '49jNhJXM' },
+  { id: 'macdHtfPanels', name: 'MACD with HTF Panels [theUltimator5]', short: 'MACD HTF Panels', hint: 'MACD(12,26,9) + ৪টি HTF সাইড প্যানেল ও সিগন্যাল টেবিল', source: 'pUwmpOyc' },
 ];
 
 export interface Series {
@@ -110,6 +116,9 @@ export interface EngineResult {
   candleColors?: (string | null)[];
   /** Pine-style on-chart dashboard table. */
   dashboard?: DashboardData;
+  /** HTF side-panel mini-charts (MACD with HTF Panels). */
+  htfPanels?: HtfPanelData[];
+  htfPanelInfo?: HtfPanelInfo;
 }
 
 /** Optional higher-timeframe candles for indicators with an MTF panel. */
@@ -243,11 +252,20 @@ function macd5(bars: Candle[]): EngineResult {
     { label: `S5 · RSI(${rsiEntry}-${rsiOb})`, ok: rsiEnBuy },
   ];
 
+  // Histogram 4-color (TV MACD style): strong/weak bull/bear
+  const histColors = (m.histogram as (number | null)[]).map((v, j) => {
+    if (v == null) return '#26A69A';
+    const prevH = j > 0 ? clean(m.histogram[j - 1]) : null;
+    if (v >= 0) return prevH != null && v >= prevH ? '#26A69A' : '#B2DFDB';
+    return prevH != null && v < prevH ? '#FF5252' : '#FFCDD2';
+  });
+
   return {
     series: [
       { name: 'MACD', values: m.macd, color: '#2962FF', pane: 'osc', width: 2 },
       { name: 'Signal', values: m.signal, color: '#FF6D00', pane: 'osc', width: 2 },
-      { name: 'Histogram', values: m.histogram, color: '#26A69A', pane: 'osc', kind: 'hist' },
+      { name: 'Histogram', values: m.histogram, color: '#26A69A', colors: histColors, pane: 'osc', kind: 'hist' },
+      { name: 'OB (0.0)', values: Array(n).fill(obLevel), color: '#e91e63', pane: 'osc', width: 1 },
     ],
     markers,
     verdict: crossUp ? 'MACD BUY (Cross Up)' : crossDown ? 'MACD SELL (Cross Down)' : bull ? 'BULLISH' : 'BEARISH',
@@ -4128,7 +4146,7 @@ function sequenceSnap(bars: Candle[], opts?: Partial<SequenceSnapOptions>): Engi
 }
 
 /** TradingView-equivalent script inputs exposed in Indicator Lab. */
-export interface IndicatorOptions extends Partial<AdaptiveFusionOptions>, Partial<SequenceSnapOptions> {
+export interface IndicatorOptions extends Partial<AdaptiveFusionOptions>, Partial<SequenceSnapOptions>, HtfMacdOptions {
   /** Pine strategy order direction for Price & Volume Breakout (default Long). */
   orderDirection?: BreakoutDirection;
 }
@@ -4155,6 +4173,7 @@ export function computeIndicator(id: IndicatorId, bars: Candle[], mtf?: MtfBars 
     case 'adaptivemtffusion': return adaptiveMtfFusion(bars, mtf, options);
     case 'matestbarssince': return maTestBarsSince(bars);
     case 'sequencesnap': return sequenceSnap(bars, options);
+    case 'macdHtfPanels': return computeHtfMacdPanels(bars, mtf, options);
     case "obsidian": return computeExtraIndicator("obsidian", bars) ?? empty('ইনডিকেটর প্রস্তুত নয়।');
     case "volpower": return computeExtraIndicator("volpower", bars) ?? empty('ইনডিকেটর প্রস্তুত নয়।');
     case "volflow": return computeExtraIndicator("volflow", bars) ?? empty('ইনডিকেটর প্রস্তুত নয়।');
@@ -4169,10 +4188,11 @@ export function computeIndicator(id: IndicatorId, bars: Candle[], mtf?: MtfBars 
     case "trendangle": return computeExtraIndicator("trendangle", bars) ?? empty('ইনডিকেটর প্রস্তুত নয়।');
     case "markettmatrix": return computeExtraIndicator("markettmatrix", bars) ?? empty('ইনডিকেটর প্রস্তুত নয়।');
     case "nextcandle": return computeExtraIndicator("nextcandle", bars) ?? empty('ইনডিকেটর প্রস্তুত নয়।');
-    case "fourier": return computeExtraIndicator("fourier", bars) ?? empty('ইনডিকেটর প্রস্তুত নয়।');
+    case "fourier": return computeExtraIndicator("fourier", bars, mtf) ?? empty('ইনডিকেটর প্রস্তুত নয়।');
     case "scottgo": return computeExtraIndicator("scottgo", bars) ?? empty('ইনডিকেটর প্রস্তুত নয়।');
     case "aroonflow": return computeExtraIndicator("aroonflow", bars) ?? empty('ইনডিকেটর প্রস্তুত নয়।');
     case "mtfverdict": return computeExtraIndicator("mtfverdict", bars) ?? empty('ইনডিকেটর প্রস্তুত নয়।');
+    case "mtfConfluenceGauge": return computeExtraIndicator("mtfConfluenceGauge", bars, mtf) ?? empty('ইনডিকেটর প্রস্তুত নয়।');
     case "alphaxsniper": return computeExtraIndicator("alphaxsniper", bars) ?? empty('ইনডিকেটর প্রস্তুত নয়।');
     case "liquiditysweep": return computeExtraIndicator("liquiditysweep", bars) ?? empty('ইনডিকেটর প্রস্তুত নয়।');
     case "aroonfresh": return computeExtraIndicator("aroonfresh", bars) ?? empty('ইনডিকেটর প্রস্তুত নয়।');
