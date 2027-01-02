@@ -1035,7 +1035,7 @@ export default function IndicatorLab({ quotes, symbol, source, onSelect, initial
             )}
           </div>
           <div className="flex flex-col lg:flex-row">
-            <div ref={mainEl} className="h-[420px] min-w-0 flex-1" />
+            <div ref={mainEl} className="h-[420px] w-full lg:min-w-0 lg:flex-1" />
             {indicator === 'macdHtfPanels' && (
               <HtfPanelsOverlay panels={result?.htfPanels} info={result?.htfPanelInfo} />
             )}
